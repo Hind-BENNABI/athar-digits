@@ -148,10 +148,12 @@ export function createApp({
     }
   });
 
+
+  // Save a handwritten digit.
+  
   // Save a handwritten digit.
   app.post('/api/submissions', express.json({ limit: '4mb' }), async (req, res) => {
     const b = req.body || {};
-
     const bad = (msg) => res.status(400).json({ error: msg });
 
     if (!UUID_RE.test(b.submissionId || '')) {
@@ -162,8 +164,11 @@ export function createApp({
       return bad('Invalid participantId');
     }
 
-    if (!Number.isInteger(b.targetDigit) ||
-        b.targetDigit < 0 || b.targetDigit > 9) {
+    if (
+      !Number.isInteger(b.targetDigit) ||
+      b.targetDigit < 0 ||
+      b.targetDigit > 9
+    ) {
       return bad('Invalid targetDigit');
     }
 
@@ -171,12 +176,28 @@ export function createApp({
     const participantId = b.participantId.toLowerCase();
 
     try {
-      // Idempotency: a previously saved submission never counts twice.
+      // Performance diagnostics.
+      const startedAt = performance.now();
+      let checkpoint = startedAt;
+
+      const measure = (label) => {
+        const now = performance.now();
+
+        console.log(
+          `[ATHAR PERF] ${label}: ${(now - checkpoint).toFixed(0)} ms | total: ${(now - startedAt).toFixed(0)} ms`
+        );
+
+        checkpoint = now;
+      };
+
+      // 1. Check for an existing submission.
       const { data: existing, error: existingError } = await supabase
         .from('submissions')
         .select('id, participant_id, target_digit')
         .eq('id', id)
         .maybeSingle();
+
+      measure('Idempotency check');
 
       if (existingError) throw existingError;
 
@@ -192,14 +213,23 @@ export function createApp({
 
         if (error) throw error;
 
+        const nextDigit = await getNextDigit(existing.target_digit);
+
+        measure('Duplicate response calculations');
+
+        console.log(
+          `[ATHAR PERF] Total duplicate request: ${(performance.now() - startedAt).toFixed(0)} ms`
+        );
+
         return res.json({
           ok: true,
           duplicate: true,
           score: count || 0,
-          nextDigit: await getNextDigit(existing.target_digit)
+          nextDigit
         });
       }
 
+      // 2. Validate the PNG.
       const prefix = 'data:image/png;base64,';
 
       if (typeof b.image !== 'string' || !b.image.startsWith(prefix)) {
@@ -220,8 +250,10 @@ export function createApp({
       const height = png.readUInt32BE(20);
 
       if (
-        width < 28 || height < 28 ||
-        width > 4000 || height > 4000
+        width < 28 ||
+        height < 28 ||
+        width > 4000 ||
+        height > 4000
       ) {
         return bad('Invalid image size');
       }
@@ -237,7 +269,10 @@ export function createApp({
         participant_id: participantId,
         target_digit: b.targetDigit,
         image_path: imagePath,
-        image_sha256: crypto.createHash('sha256').update(png).digest('hex'),
+        image_sha256: crypto
+          .createHash('sha256')
+          .update(png)
+          .digest('hex'),
         width,
         height,
         stroke_count: int(b.strokeCount, 1000),
@@ -249,7 +284,7 @@ export function createApp({
         created_at: now
       };
 
-      // 1. Upload image to private Supabase Storage.
+      // 3. Upload the PNG to Supabase Storage.
       const { error: uploadError } = await supabase.storage
         .from(BUCKET)
         .upload(imagePath, png, {
@@ -257,8 +292,10 @@ export function createApp({
           upsert: false
         });
 
+      measure('Storage upload');
+
       if (uploadError) {
-        // Another simultaneous retry may already have uploaded this image.
+        // Handle a concurrent retry of the same submission.
         const { data: raced } = await supabase
           .from('submissions')
           .select('id, participant_id, target_digit')
@@ -266,89 +303,97 @@ export function createApp({
           .maybeSingle();
 
         if (raced && raced.participant_id === participantId) {
-          const { count } = await supabase
+          const { count, error } = await supabase
             .from('submissions')
             .select('id', { count: 'exact', head: true })
             .eq('participant_id', participantId);
+
+          if (error) throw error;
+
+          const nextDigit = await getNextDigit(raced.target_digit);
+
+          console.log(
+            `[ATHAR PERF] Total concurrent duplicate request: ${(performance.now() - startedAt).toFixed(0)} ms`
+          );
 
           return res.json({
             ok: true,
             duplicate: true,
             score: count || 0,
-            nextDigit: await getNextDigit(raced.target_digit)
+            nextDigit
           });
         }
 
         throw uploadError;
       }
 
-      // 2. Register participant.
-      const { error: participantError } = await supabase
-        .from('participants')
-        .upsert({
-          id: participantId,
-          last_seen_at: now
-        }, { onConflict: 'id' });
+      // 4. Save metadata, update participant, calculate score
+      // and choose the next digit in one database request.
+      const { data, error: saveError } = await supabase.rpc(
+        'athar_save_submission',
+        {
+          p_submission_id: row.id,
+          p_participant_id: row.participant_id,
+          p_target_digit: row.target_digit,
+          p_image_path: row.image_path,
+          p_image_sha256: row.image_sha256,
+          p_width: row.width,
+          p_height: row.height,
+          p_stroke_count: row.stroke_count,
+          p_draw_ms: row.draw_ms,
+          p_pointer_type: row.pointer_type,
+          p_user_agent: row.user_agent,
+          p_created_at: row.created_at
+        }
+      );
 
-      if (participantError) {
-        await supabase.storage.from(BUCKET).remove([imagePath]);
-        throw participantError;
-      }
+      measure('Database RPC');
 
-      // 3. Insert submission metadata.
-      const { error: insertError } = await supabase
-        .from('submissions')
-        .insert(row);
+      if (saveError) {
+        // Remove the uploaded image if metadata saving failed.
+        const { error: cleanupError } = await supabase.storage
+          .from(BUCKET)
+          .remove([imagePath]);
 
-      if (insertError) {
-        // Compensate for a failed metadata insert.
-        await supabase.storage.from(BUCKET).remove([imagePath]);
-
-        if (insertError.code === '23505') {
-          const { data: raced } = await supabase
-            .from('submissions')
-            .select('id, participant_id, target_digit')
-            .eq('id', id)
-            .maybeSingle();
-
-          if (raced && raced.participant_id === participantId) {
-            const { count } = await supabase
-              .from('submissions')
-              .select('id', { count: 'exact', head: true })
-              .eq('participant_id', participantId);
-
-            return res.json({
-              ok: true,
-              duplicate: true,
-              score: count || 0,
-              nextDigit: await getNextDigit(raced.target_digit)
-            });
-          }
+        if (cleanupError) {
+          console.error('Image cleanup failed:', cleanupError.message);
         }
 
-        throw insertError;
+        throw saveError;
       }
 
-      // 4. Return success only after both image and metadata are saved.
-      const { count, error: scoreError } = await supabase
-        .from('submissions')
-        .select('id', { count: 'exact', head: true })
-        .eq('participant_id', participantId);
+      const result = data?.[0];
 
-      if (scoreError) throw scoreError;
+      if (!result) {
+        await supabase.storage.from(BUCKET).remove([imagePath]);
 
-      res.status(201).json({
+        throw new Error('Database returned no submission result');
+      }
+
+      // 5. Return confirmation.
+      const response = {
         ok: true,
-        duplicate: false,
-        score: count || 0,
-        nextDigit: await getNextDigit(b.targetDigit)
-      });
+        duplicate: result.duplicate,
+        score: Number(result.score),
+        nextDigit: Number(result.next_digit)
+      };
+
+      console.log(
+        `[ATHAR PERF] Total submission request: ${(performance.now() - startedAt).toFixed(0)} ms`
+      );
+
+      res.status(result.duplicate ? 200 : 201).json(response);
 
     } catch (err) {
       console.error('Submission failed:', err.message);
-      res.status(500).json({ error: 'Could not save submission' });
+
+      res.status(500).json({
+        error: 'Could not save submission'
+      });
     }
   });
+
+
 
   // Admin authentication.
   const requireAdmin = (req, res, next) => {
