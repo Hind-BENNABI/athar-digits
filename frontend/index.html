@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ATHAR</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🌿%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cormorant+Garamond:wght@400;500&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<div class="score"><small>YOUR DHIKR</small><b id="score">0</b></div>
+<div class="app">
+  <aside class="side" id="left"><div class="hadith">
+    <span class="tag">A REMINDER</span><span class="n">01</span>
+    <div class="ar" lang="ar" dir="rtl">كَلِمَتَانِ خَفِيفَتَانِ عَلَى اللِّسَانِ، ثَقِيلَتَانِ فِي الْمِيزَانِ، حَبِيبَتَانِ إِلَى الرَّحْمَنِ</div>
+    <hr><p>Two phrases are light on the tongue, heavy in the scale, and beloved to the Most Merciful.</p>
+    <div class="ref">Sahih al-Bukhari 6406</div></div></aside>
+
+  <main class="main">
+    <h1>Write the digit below.</h1>
+    <div class="target"><span class="lbl">TARGET DIGIT</span><span class="d" id="digit"></span></div>
+    <div class="cwrap" id="cwrap"><canvas id="c"></canvas><i class="cm tl"></i><i class="cm br"></i></div>
+    <div class="btns"><button id="undo">Undo</button><button class="primary" id="submit">Submit</button><button class="link" id="clear">Clear</button></div>
+    <p class="err" id="err" role="status"></p>
+  </main>
+
+  <aside class="side" id="right"><div class="hadith">
+    <span class="tag">A REMINDER</span><span class="n">02</span>
+    <div class="ar" lang="ar" dir="rtl">مَنْ قَالَ سُبْحَانَ اللَّهِ وَبِحَمْدِهِ فِي يَوْمٍ مِائَةَ مَرَّةٍ، حُطَّتْ خَطَايَاهُ وَإِنْ كَانَتْ مِثْلَ زَبَدِ الْبَحْرِ</div>
+    <hr><p>Whoever says Subhan Allah wa bihamdihi 100 times a day, his sins will be forgiven even if they are like the foam of the sea.</p>
+    <div class="ref">Sahih al-Bukhari 6405; Sahih Muslim 2691</div></div></aside>
+</div>
+<div class="pop" id="pop" role="status" aria-live="polite"><div id="popTxt"></div></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

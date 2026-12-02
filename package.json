@@ -1,0 +1,26 @@
+{
+  "name": "athar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ATHAR: handwritten digit dataset collection with Dhikr reminders",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "dev:server": "node --watch server/index.js",
+    "dev": "vite",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "test": "node --test server/test/*.test.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "archiver": "^7.0.1",
+    "better-sqlite3": "^11.7.0",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "vite": "^6.0.7"
+  }
+}
